@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kamera ile El Kontrollü Tetris</title>
+  <!-- MediaPipe Hands kütüphaneleri -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #131c31;
+      --panel-light: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 0%, #1e293b 0%, var(--bg) 75%);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      padding: 16px;
+      overflow-x: hidden;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 16px;
+    }
+
+    .header h1 {
+      font-size: 1.6rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .header p {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .game-wrapper {
+      display: flex;
+      gap: 20px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 960px;
+      width: 100%;
+    }
+
+    /* Oyun Alanı */
+    .board-container {
+      position: relative;
+      background: #070b14;
+      border: 2px solid var(--border);
+      border-radius: 16px;
+      padding: 10px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+    }
+
+    canvas#board {
+      display: block;
+      background: #090e1a;
+      border-radius: 10px;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 10px;
+      background: rgba(7, 11, 20, 0.88);
+      backdrop-filter: blur(4px);
+      border-radius: 10px;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      text-align: center;
+      padding: 20px;
+      z-index: 10;
+    }
+
+    .overlay.active {
+      display: flex;
+    }
+
+    .overlay h2 {
+      font-size: 1.75rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+
+    /* Sağ Kontrol Paneli */
+    .sidebar {
+      width: 300px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .card h3 {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Kamera Kutusu */
+    .cam-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #070b14;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    video#input-video {
+      display: none;
+    }
+
+    canvas#cam-canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      /* Görüntüyü ayna gibi göstermek için JS içinde çizim sırasında çevireceğiz,
+         böylece üzerindeki metin/çizgiler ters dönmez */
+    }
+
+    .gesture-badge {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: #090e1a;
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .gesture-name {
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .status-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--warn);
+      box-shadow: 0 0 8px var(--warn);
+    }
+
+    .status-dot.active {
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+    }
+
+    /* İstatistikler ve Sıradaki Parça */
+    .top-info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .stats-grid {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      background: #090e1a;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(51, 65, 85, 0.5);
+    }
+
+    .stat-row span:first-child {
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    .stat-row span:last-child {
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--text);
+    }
+
+    canvas#next {
+      display: block;
+      margin: 0 auto;
+      background: #090e1a;
+      border-radius: 10px;
+      border: 1px solid rgba(51, 65, 85, 0.5);
+    }
+
+    /* Kontroller Listesi */
+    .controls-list {
+      list-style: none;
+      font-size: 0.82rem;
+      color: var(--muted);
+      display: grid;
+      gap: 7px;
+    }
+
+    .controls-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 5px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.4);
+    }
+
+    .controls-list li:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .controls-list strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Butonlar */
+    .btn-group {
+      display: flex;
+      gap: 8px;
+    }
+
+    button {
+      flex: 1;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #38bdf8, #0284c7);
+      color: #ffffff;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.88rem;
+      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35);
+      transition: transform 0.1s ease, filter 0.15s ease;
+    }
+
+    button:hover {
+      filter: brightness(1.1);
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.secondary {
+      background: var(--panel-light);
+      color: var(--text);
+      border: 1px solid var(--border);
+      box-shadow: none;
+    }
+
+    button.danger {
+      background: linear-gradient(135deg, #ef4444, #b91c1c);
+      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+    }
+
+    /* Bilgi Mesajı Kutusu (alert yerine) */
+    .toast-msg {
+      margin-top: 8px;
+      font-size: 0.78rem;
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      padding: 8px;
+      border-radius: 8px;
+      display: none;
+    }
+
+    @media (max-width: 680px) {
+      .sidebar {
+        width: 100%;
+        max-width: 340px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>EL KONTROLLÜ TETRİS</h1>
+    <p>Kameranızı açın ve el hareketlerinizle blokları yönetin</p>
+  </div>
+
+  <div class="game-wrapper">
+    <!-- Sol: Tetris Oyun Tahtası -->
+    <div class="board-container">
+      <canvas id="board" width="300" height="600"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="overlay-title">OYUN BİTTİ</h2>
+        <p id="overlay-sub" style="color: var(--muted); font-size: 0.9rem;">Tekrar denemek ister misiniz?</p>
+        <button id="restart-btn" style="flex: none; padding: 12px 24px;">Yeniden Başla</button>
+      </div>
+    </div>
+
+    <!-- Sağ: Kamera ve Oyun Kontrolleri -->
+    <div class="sidebar">
+      <!-- Kamera Kartı -->
+      <div class="card">
+        <h3>
+          <span class="status-indicator">
+            <span class="status-dot" id="cam-dot"></span>
+            <span id="cam-status">Kamera Kapalı</span>
+          </span>
+          <span style="font-size: 0.7rem; color: var(--accent);">AI TAKİP</span>
+        </h3>
+        <div class="cam-box">
+          <video id="input-video" playsinline></video>
+          <canvas id="cam-canvas" width="320" height="240"></canvas>
+        </div>
+        <div class="gesture-badge">
+          <span style="color: var(--muted);">Algılanan Hareket:</span>
+          <span class="gesture-name" id="gesture-label">Bekleniyor</span>
+        </div>
+        <div id="cam-error" class="toast-msg"></div>
+        <div class="btn-group" style="margin-top: 10px;">
+          <button id="cam-toggle-btn">Kamerayı Aç</button>
+        </div>
+      </div>
+
+      <!-- Sıradaki Parça ve Skor Kartı -->
+      <div class="card top-info-grid">
+        <div>
+          <h3>Sıradaki</h3>
+          <canvas id="next" width="110" height="110"></canvas>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-row">
+            <span>Skor</span>
+            <span id="score">0</span>
+          </div>
+          <div class="stat-row">
+            <span>Satır</span>
+            <span id="lines">0</span>
+          </div>
+          <div class="stat-row">
+            <span>Seviye</span>
+            <span id="level">1</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Oyun Kontrol Butonları -->
+      <div class="card btn-group">
+        <button id="pause-btn" class="secondary">Duraklat</button>
+        <button id="reset-btn" class="secondary">Sıfırla</button>
+      </div>
+
+      <!-- El Hareketleri Rehberi -->
+      <div class="card">
+        <h3>El Hareketi Rehberi</h3>
+        <ul class="controls-list">
+          <li><strong>El Sol / Sağ Bölge</strong> <span>Sola / Sağa Kaydır</span></li>
+          <li><strong>Tek İşaret Parmağı ☝️</strong> <span>Parçayı Döndür</span></li>
+          <li><strong>Yumruk ✊</strong> <span>Anında Bırak</span></li>
+          <li><strong>Açık El Aşağı 🖐️↓</strong> <span>Hızlı İndir</span></li>
+          <li><strong>Klavye Yedeği</strong> <span>← → ↓ ↑ / Space</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- TETRİS SABİTLERİ VE DEĞİŞKENLERİ ---
+    const COLS = 10;
+    const ROWS = 20;
+    const BLOCK_SIZE = 30;
+
+    const boardCanvas = document.getElementById("board");
+    const ctx = boardCanvas.getContext("2d");
+
+    const nextCanvas = document.getElementById("next");
+    const nextCtx = nextCanvas.getContext("2d");
+
+    const camCanvas = document.getElementById("cam-canvas");
+    const camCtx = camCanvas.getContext("2d");
+    const videoEl = document.getElementById("input-video");
+
+    const scoreEl = document.getElementById("score");
+    const linesEl = document.getElementById("lines");
+    const levelEl = document.getElementById("level");
+    const overlayEl = document.getElementById("overlay");
+    const overlayTitleEl = document.getElementById("overlay-title");
+    const restartBtn = document.getElementById("restart-btn");
+    const pauseBtn = document.getElementById("pause-btn");
+    const resetBtn = document.getElementById("reset-btn");
+    const camToggleBtn = document.getElementById("cam-toggle-btn");
+    const camStatusEl = document.getElementById("cam-status");
+    const camDotEl = document.getElementById("cam-dot");
+    const gestureLabelEl = document.getElementById("gesture-label");
+    const camErrorEl = document.getElementById("cam-error");
+
+    const COLORS = [
+      null,
+      "#22d3ee", // I
+      "#3b82f6", // J
+      "#f97316", // L
+      "#eab308", // O
+      "#22c55e", // S
+      "#a855f7", // T
+      "#ef4444"  // Z
+    ];
+
+    const SHAPES = [
+      [],
+      [
+        [0, 0, 0, 0],
+        [1, 1, 1, 1],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0]
+      ],
+      [
+        [2, 0, 0],
+        [2, 2, 2],
+        [0, 0, 0]
+      ],
+      [
+        [0, 0, 3],
+        [3, 3, 3],
+        [0, 0, 0]
+      ],
+      [
+        [4, 4],
+        [4, 4]
+      ],
+      [
+        [0, 5, 5],
+        [5, 5, 0],
+        [0, 0, 0]
+      ],
+      [
+        [0, 6, 0],
+        [6, 6, 6],
+        [0, 0, 0]
+      ],
+      [
+        [7, 7, 0],
+        [0, 7, 7],
+        [0, 0, 0]
+      ]
+    ];
+
+    const LINE_POINTS = [0, 100, 300, 500, 800];
+
+    let arena = createMatrix(COLS, ROWS);
+    let bag = [];
+    let current = null;
+    let nextPiece = null;
+    let score = 0;
+    let lines = 0;
+    let level = 1;
+    let dropCounter = 0;
+    let lastTime = 0;
+    let paused = false;
+    let gameOver = false;
+
+    // --- TETRİS OYUN MANTIĞI ---
+    function createMatrix(w, h) {
+      return Array.from({ length: h }, () => Array(w).fill(0));
+    }
+
+    function refillBag() {
+      const pieces = [1, 2, 3, 4, 5, 6, 7];
+      for (let i = pieces.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pieces[i], pieces[j]] = [pieces[j], pieces[i]];
+      }
+      bag.push(...pieces);
+    }
+
+    function createPiece() {
+      if (bag.length === 0) refillBag();
+      const type = bag.pop();
+      const matrix = SHAPES[type].map((row) => [...row]);
+      return {
+        matrix,
+        pos: {
+          x: Math.floor(COLS / 2) - Math.floor(matrix[0].length / 2),
+          y: 0
+        }
+      };
+    }
+
+    function collide(board, piece) {
+      const { matrix, pos } = piece;
+      for (let y = 0; y < matrix.length; y++) {
+        for (let x = 0; x < matrix[y].length; x++) {
+          if (matrix[y][x] !== 0) {
+            const newX = pos.x + x;
+            const newY = pos.y + y;
+            if (
+              newX < 0 ||
+              newX >= COLS ||
+              newY >= ROWS ||
+              (newY >= 0 && board[newY][newX] !== 0)
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    function merge(board, piece) {
+      piece.matrix.forEach((row, y) => {
+        row.forEach((val, x) => {
+          if (val !== 0 && piece.pos.y + y >= 0) {
+            board[piece.pos.y + y][piece.pos.x + x] = val;
+          }
+        });
+      });
+    }
+
+    function rotateMatrix(matrix, dir = 1) {
+      const n = matrix.length;
+      return matrix.map((row, y) =>
+        row.map((_, x) => (dir > 0 ? matrix[n - 1 - x][y] : matrix[x][n - 1 - y]))
+      );
+    }
+
+    function rotatePiece(dir = 1) {
+      if (paused || gameOver) return;
+      const prev = current.matrix;
+      current.matrix = rotateMatrix(current.matrix, dir);
+      const kicks = [0, -1, 1, -2, 2];
+      for (const offset of kicks) {
+        current.pos.x += offset;
+        if (!collide(arena, current)) return;
+        current.pos.x -= offset;
+      }
+      current.matrix = prev;
+    }
+
+    function moveHorizontal(dir) {
+      if (paused || gameOver) return;
+      current.pos.x += dir;
+      if (collide(arena, current)) {
+        current.pos.x -= dir;
+      }
+    }
+
+    function getDropInterval() {
+      return Math.max(120, 850 - (level - 1) * 65);
+    }
+
+    function clearLines() {
+      let cleared = 0;
+      outer: for (let y = ROWS - 1; y >= 0; y--) {
+        for (let x = 0; x < COLS; x++) {
+          if (arena[y][x] === 0) continue outer;
+        }
+        const row = arena.splice(y, 1)[0].fill(0);
+        arena.unshift(row);
+        cleared++;
+        y++;
+      }
+
+      if (cleared > 0) {
+        lines += cleared;
+        score += (LINE_POINTS[cleared] || cleared * 200) * level;
+        level = Math.floor(lines / 10) + 1;
+        updateStats();
+      }
+    }
+
+    function spawnNextPiece() {
+      current = nextPiece || createPiece();
+      nextPiece = createPiece();
+      current.pos = {
+        x: Math.floor(COLS / 2) - Math.floor(current.matrix[0].length / 2),
+        y: 0
+      };
+      drawNext();
+
+      if (collide(arena, current)) {
+        gameOver = true;
+        overlayTitleEl.textContent = "OYUN BİTTİ";
+        document.getElementById("overlay-sub").textContent = `Toplam Skor: ${score}`;
+        restartBtn.style.display = "inline-block";
+        overlayEl.classList.add("active");
+      }
+    }
+
+    function dropStep() {
+      if (paused || gameOver) return;
+      current.pos.y++;
+      if (collide(arena, current)) {
+        current.pos.y--;
+        merge(arena, current);
+        clearLines();
+        spawnNextPiece();
+      }
+      dropCounter = 0;
+    }
+
+    function hardDrop() {
+      if (paused || gameOver) return;
+      let distance = 0;
+      while (!collide(arena, { ...current, pos: { x: current.pos.x, y: current.pos.y + 1 } })) {
+        current.pos.y++;
+        distance++;
+      }
+      score += distance * 2;
+      merge(arena, current);
+      clearLines();
+      updateStats();
+      spawnNextPiece();
+      dropCounter = 0;
+    }
+
+    function getGhostY() {
+      let ghostY = current.pos.y;
+      while (!collide(arena, { ...current, pos: { x: current.pos.x, y: ghostY + 1 } })) {
+        ghostY++;
+      }
+      return ghostY;
+    }
+
+    function drawBlock(context, x, y, color, size, alpha = 1) {
+      context.save();
+      context.globalAlpha = alpha;
+      context.fillStyle = color;
+      context.beginPath();
+      context.roundRect(x * size + 1.5, y * size + 1.5, size - 3, size - 3, 4);
+      context.fill();
+
+      context.fillStyle = "rgba(255, 255, 255, 0.25)";
+      context.fillRect(x * size + 3, y * size + 2.5, size - 6, 3.5);
+      context.restore();
+    }
+
+    function drawGrid() {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.07)";
+      ctx.lineWidth = 1;
+      for (let x = 1; x < COLS; x++) {
+        ctx.beginPath();
+        ctx.moveTo(x * BLOCK_SIZE, 0);
+        ctx.lineTo(x * BLOCK_SIZE, boardCanvas.height);
+        ctx.stroke();
+      }
+      for (let y = 1; y < ROWS; y++) {
+        ctx.beginPath();
+        ctx.moveTo(0, y * BLOCK_SIZE);
+        ctx.lineTo(boardCanvas.width, y * BLOCK_SIZE);
+        ctx.stroke();
+      }
+    }
+
+    function drawBoard() {
+      ctx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
+      drawGrid();
+
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          const val = arena[y][x];
+          if (val !== 0) {
+            drawBlock(ctx, x, y, COLORS[val], BLOCK_SIZE);
+          }
+        }
+      }
+
+      if (current && !gameOver) {
+        const ghostY = getGhostY();
+        current.matrix.forEach((row, y) => {
+          row.forEach((val, x) => {
+            if (val !== 0) {
+              drawBlock(ctx, current.pos.x + x, ghostY + y, COLORS[val], BLOCK_SIZE, 0.16);
+            }
+          });
+        });
+
+        current.matrix.forEach((row, y) => {
+          row.forEach((val, x) => {
+            if (val !== 0 && current.pos.y + y >= 0) {
+              drawBlock(ctx, current.pos.x + x, current.pos.y + y, COLORS[val], BLOCK_SIZE);
+            }
+          });
+        });
+      }
+    }
+
+    function drawNext() {
+      nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+      if (!nextPiece) return;
+      const size = 22;
+      const m = nextPiece.matrix;
+      const offsetX = (nextCanvas.width - m[0].length * size) / 2 / size;
+      const offsetY = (nextCanvas.height - m.length * size) / 2 / size;
+
+      m.forEach((row, y) => {
+        row.forEach((val, x) => {
+          if (val !== 0) {
+            drawBlock(nextCtx, offsetX + x, offsetY + y, COLORS[val], size);
+          }
+        });
+      });
+    }
+
+    function updateStats() {
+      scoreEl.textContent = score;
+      linesEl.textContent = lines;
+      levelEl.textContent = level;
+    }
+
+    function togglePause() {
+      if (gameOver) return;
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Devam Et" : "Duraklat";
+      if (paused) {
+        overlayTitleEl.textContent = "DURAKLATILDI";
+        document.getElementById("overlay-sub").textContent = "Devam etmek için P tuşuna veya butona basın.";
+        restartBtn.style.display = "none";
+        overlayEl.classList.add("active");
+      } else {
+        overlayEl.classList.remove("active");
+        restartBtn.style.display = "inline-block";
+        lastTime = performance.now();
+      }
+    }
+
+    function resetGame() {
+      arena = createMatrix(COLS, ROWS);
+      bag = [];
+      score = 0;
+      lines = 0;
+      level = 1;
+      dropCounter = 0;
+      paused = false;
+      gameOver = false;
+      pauseBtn.textContent = "Duraklat";
+      restartBtn.style.display = "inline-block";
+      document.getElementById("overlay-sub").textContent = "Tekrar denemek ister misiniz?";
+      overlayEl.classList.remove("active");
+      updateStats();
+      nextPiece = createPiece();
+      spawnNextPiece();
+      lastTime = performance.now();
+    }
+
+    function update(time = 0) {
+      const delta = time - lastTime;
+      lastTime = time;
+
+      if (!paused && !gameOver) {
+        dropCounter += delta;
+        if (dropCounter >= getDropInterval()) {
+          dropStep();
+        }
+      }
+
+      drawBoard();
+      requestAnimationFrame(update);
+    }
+
+    // --- KAMERA VE EL TAKİBİ (MEDIAPIPE HANDS) ---
+    let handsInstance = null;
+    let cameraInstance = null;
+    let cameraRunning = false;
+
+    let lastMoveTime = 0;
+    let lastRotateTime = 0;
+    let lastDropTime = 0;
+    let prevWristY = null;
+
+    // Kamera canvas'ına görsel bölge rehberi çiz (Sol | Orta | Sağ)
+    function drawCameraGuides() {
+      const w = camCanvas.width;
+      const h = camCanvas.height;
+      const leftBound = w * 0.36;
+      const rightBound = w * 0.64;
+
+      camCtx.save();
+      camCtx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+      camCtx.setLineDash([5, 5]);
+      camCtx.lineWidth = 1.5;
+
+      // Sol çizgi
+      camCtx.beginPath();
+      camCtx.moveTo(leftBound, 0);
+      camCtx.lineTo(leftBound, h);
+      camCtx.stroke();
+
+      // Sağ çizgi
+      camCtx.beginPath();
+      camCtx.moveTo(rightBound, 0);
+      camCtx.lineTo(rightBound, h);
+      camCtx.stroke();
+
+      // Bölge etiketleri
+      camCtx.fillStyle = "rgba(248, 250, 252, 0.7)";
+      camCtx.font = "600 11px Inter, sans-serif";
+      camCtx.textAlign = "center";
+      camCtx.fillText("SOL", leftBound / 2, 18);
+      camCtx.fillText("ORTA", w / 2, 18);
+      camCtx.fillText("SAĞ", rightBound + (w - rightBound) / 2, 18);
+      camCtx.restore();
+    }
+
+    function isFingerExtended(lm, tipIdx, pipIdx) {
+      return lm[tipIdx].y < lm[pipIdx].y - 0.025;
+    }
+
+    function classifyHand(lm) {
+      const indexUp = isFingerExtended(lm, 8, 6);
+      const middleUp = isFingerExtended(lm, 12, 10);
+      const ringUp = isFingerExtended(lm, 16, 14);
+      const pinkyUp = isFingerExtended(lm, 20, 18);
+
+      const extendedCount = [indexUp, middleUp, ringUp, pinkyUp].filter(Boolean).length;
+      const isPointing = indexUp && !middleUp && !ringUp && !pinkyUp;
+      const isFist = extendedCount === 0;
+      const isOpenHand = extendedCount >= 4;
+
+      return { isPointing, isFist, isOpenHand };
+    }
+
+    function onHandResults(results) {
+      const w = camCanvas.width;
+      const h = camCanvas.height;
+
+      camCtx.clearRect(0, 0, w, h);
+
+      // Görüntüyü ayna görünümüyle çiz
+      camCtx.save();
+      camCtx.translate(w, 0);
+      camCtx.scale(-1, 1);
+      camCtx.drawImage(results.image, 0, 0, w, h);
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const lm = results.multiHandLandmarks[0];
+        drawConnectors(camCtx, lm, HAND_CONNECTIONS, { color: "#38bdf8", lineWidth: 2 });
+        drawLandmarks(camCtx, lm, { color: "#f8fafc", radius: 2.5 });
+      }
+      camCtx.restore();
+
+      // Ayna dönüşümünden sonra düz metin ve rehber çizgilerini ekle
+      drawCameraGuides();
+
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        gestureLabelEl.textContent = "El Aranıyor...";
+        prevWristY = null;
+        return;
+      }
+
+      if (paused || gameOver) {
+        gestureLabelEl.textContent = "Oyun Duraklatıldı";
+        return;
+      }
+
+      const lm = results.multiHandLandmarks[0];
+      const now = performance.now();
+
+      // Aynalı koordinat: kullanıcının sağı ekranın sağıdır
+      const mirroredX = 1 - lm[9].x;
+      const wristY = lm[0].y;
+      const { isPointing, isFist, isOpenHand } = classifyHand(lm);
+
+      // 1. Yatay Hareket (Sol / Orta / Sağ bölgeleri)
+      if (now - lastMoveTime > 220) {
+        if (mirroredX < 0.36) {
+          moveHorizontal(-1);
+          lastMoveTime = now;
+          gestureLabelEl.textContent = "⬅️ SOLA KAYDIR";
+        } else if (mirroredX > 0.64) {
+          moveHorizontal(1);
+          lastMoveTime = now;
+          gestureLabelEl.textContent = "➡️ SAĞA KAYDIR";
+        } else {
+          gestureLabelEl.textContent = "✋ ORTADA (SABİT)";
+        }
+      }
+
+      // 2. Döndürme (Tek İşaret Parmağı)
+      if (isPointing && now - lastRotateTime > 550) {
+        rotatePiece(1);
+        lastRotateTime = now;
+        gestureLabelEl.textContent = "☝️ DÖNDÜR";
+      }
+
+      // 3. Anında Bırakma (Yumruk)
+      if (isFist && now - lastDropTime > 850) {
+        hardDrop();
+        lastDropTime = now;
+        gestureLabelEl.textContent = "✊ ANINDA BIRAK";
+      }
+
+      // 4. Yumuşak Hızlı İniş (Açık el ile aşağı doğru hareket)
+      if (isOpenHand && prevWristY !== null) {
+        const dy = wristY - prevWristY;
+        if (dy > 0.04 && now - lastMoveTime > 120) {
+          dropStep();
+          lastMoveTime = now;
+          gestureLabelEl.textContent = "⬇️ HIZLI İNDİR";
+        }
+      }
+
+      prevWristY = wristY;
+    }
+
+    async function startCamera() {
+      if (cameraRunning) return;
+      camErrorEl.style.display = "none";
+      camStatusEl.textContent = "Başlatılıyor...";
+      camToggleBtn.disabled = true;
+
+      try {
+        if (!handsInstance) {
+          handsInstance = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+          });
+          handsInstance.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.65,
+            minTrackingConfidence: 0.6
+          });
+          handsInstance.onResults(onHandResults);
+        }
+
+        cameraInstance = new Camera(videoEl, {
+          onFrame: async () => {
+            if (cameraRunning && handsInstance) {
+              await handsInstance.send({ image: videoEl });
+            }
+          },
+          width: 320,
+          height: 240
+        });
+
+        await cameraInstance.start();
+        cameraRunning = true;
+        camDotEl.classList.add("active");
+        camStatusEl.textContent = "Kamera Aktif";
+        camToggleBtn.textContent = "Kamerayı Kapat";
+        camToggleBtn.classList.add("danger");
+      } catch (err) {
+        camStatusEl.textContent = "Kamera Hatası";
+        gestureLabelEl.textContent = "Erişim Reddedildi";
+        camErrorEl.textContent = "Kamera açılamadı. Lütfen tarayıcı izinlerini kontrol edin ve sayfayı HTTPS veya localhost üzerinden açtığınızdan emin olun.";
+        camErrorEl.style.display = "block";
+      } finally {
+        camToggleBtn.disabled = false;
+      }
+    }
+
+    function stopCamera() {
+      cameraRunning = false;
+      if (videoEl.srcObject) {
+        videoEl.srcObject.getTracks().forEach((t) => t.stop());
+        videoEl.srcObject = null;
+      }
+      camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
+      camDotEl.classList.remove("active");
+      camStatusEl.textContent = "Kamera Kapalı";
+      gestureLabelEl.textContent = "Bekleniyor";
+      camToggleBtn.textContent = "Kamerayı Aç";
+      camToggleBtn.classList.remove("danger");
+    }
+
+    camToggleBtn.addEventListener("click", () => {
+      if (cameraRunning) stopCamera();
+      else startCamera();
+    });
+
+    // --- KLAVYE VE BUTON KONTROLLERİ ---
+    document.addEventListener("keydown", (e) => {
+      if (["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Space"].includes(e.code)) {
+        e.preventDefault();
+      }
+      switch (e.code) {
+        case "ArrowLeft":
+          moveHorizontal(-1);
+          break;
+        case "ArrowRight":
+          moveHorizontal(1);
+          break;
+        case "ArrowDown":
+          dropStep();
+          break;
+        case "ArrowUp":
+        case "KeyX":
+          rotatePiece(1);
+          break;
+        case "Space":
+          hardDrop();
+          break;
+        case "KeyP":
+          togglePause();
+          break;
+      }
+    });
+
+    pauseBtn.addEventListener("click", togglePause);
+    resetBtn.addEventListener("click", resetGame);
+    restartBtn.addEventListener("click", resetGame);
+
+    window.onload = function () {
+      resetGame();
+      requestAnimationFrame(update);
+    };
+  </script>
+</body>
+</html>
